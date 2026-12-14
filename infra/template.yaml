@@ -409,6 +409,8 @@ Resources:
         skip:
           - id: CKV_AWS_2
             comment: Listener HTTP 80 usado en AWS Academy sin certificado ACM propio.
+          - id: CKV_AWS_103
+            comment: TLS 1.2 requiere dominio y certificado ACM no disponibles en AWS Academy.
     Properties:
       LoadBalancerArn: !Ref ApplicationLoadBalancer
       Port: 80
