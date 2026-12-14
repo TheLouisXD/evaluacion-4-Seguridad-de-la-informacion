@@ -1,0 +1,165 @@
+name: FinLogix DevSecOps Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  STACK_NAME: finlogix-devsecops
+
+jobs:
+  # ==================== SECURITY GATE 1: GITLEAKS ====================
+  gate-gitleaks:
+    name: Gate 1 - Gitleaks (Secretos)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Escanear secretos con Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ==================== SECURITY GATE 2: CFN-LINT + CHECKOV ====================
+  gate-iac-security:
+    name: Gate 2 - cfn-lint y Checkov (IaC)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Validar sintaxis CloudFormation con cfn-lint
+        run: |
+          pip install --no-cache-dir cfn-lint
+          cfn-lint infra/template.yaml
+
+      - name: Auditar seguridad IaC con Checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          file: infra/template.yaml
+          framework: cloudformation
+          soft_fail: false
+
+  # ==================== SECURITY GATE 3: TRIVY ====================
+  gate-trivy:
+    name: Gate 3 - Trivy (Contenedores Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Construir imagenes Docker locales
+        run: |
+          docker build -t logix-portal:scan ./frontend
+          docker build -t logix-pay-api:scan ./backend
+
+      - name: Escanear LogixPortal con Trivy (CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: logix-portal:scan
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL
+
+      - name: Escanear LogixPay-API con Trivy (CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: logix-pay-api:scan
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  # ==================== DEPLOY AUTOMATIZADO A AWS ====================
+  deploy-aws:
+    name: Deploy Stack CloudFormation (AWS)
+    needs: [gate-gitleaks, gate-iac-security, gate-trivy]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar credenciales AWS Academy
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login en Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Publicar imagenes Docker validadas en Amazon ECR
+        id: images
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          for REPO in finlogix-portal finlogix-pay-api; do
+            aws ecr describe-repositories --repository-names "${REPO}" >/dev/null 2>&1 || \
+              aws ecr create-repository \
+                --repository-name "${REPO}" \
+                --image-scanning-configuration scanOnPush=true \
+                --encryption-configuration encryptionType=AES256 >/dev/null
+          done
+          TAG="${GITHUB_SHA::7}"
+          FRONT_IMG="${ECR_REGISTRY}/finlogix-portal:${TAG}"
+          BACK_IMG="${ECR_REGISTRY}/finlogix-pay-api:${TAG}"
+          docker build -t "${FRONT_IMG}" ./frontend
+          docker build -t "${BACK_IMG}" ./backend
+          docker push "${FRONT_IMG}"
+          docker push "${BACK_IMG}"
+          echo "frontend=${FRONT_IMG}" >> "$GITHUB_OUTPUT"
+          echo "backend=${BACK_IMG}" >> "$GITHUB_OUTPUT"
+
+      - name: Cargar secretos cifrados en SSM Parameter Store (SecureString)
+        env:
+          APP_JWT_SECRET: ${{ secrets.APP_JWT_SECRET }}
+          APP_DEMO_PASSWORD: ${{ secrets.APP_DEMO_PASSWORD }}
+        run: |
+          if [ -z "${APP_DEMO_PASSWORD}" ]; then
+            echo "Falta configurar el secret APP_DEMO_PASSWORD en GitHub Actions."
+            exit 1
+          fi
+          JWT_VAL="${APP_JWT_SECRET:-$(openssl rand -hex 32)}"
+          aws ssm put-parameter \
+            --name "/finlogix/jwt-secret" \
+            --type SecureString \
+            --value "${JWT_VAL}" \
+            --overwrite
+          aws ssm put-parameter \
+            --name "/finlogix/demo-password" \
+            --type SecureString \
+            --value "${APP_DEMO_PASSWORD}" \
+            --overwrite
+
+      - name: Desplegar stack de AWS CloudFormation
+        run: |
+          aws cloudformation deploy \
+            --stack-name "${STACK_NAME}" \
+            --template-file infra/template.yaml \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              FrontendImage="${{ steps.images.outputs.frontend }}" \
+              BackendImage="${{ steps.images.outputs.backend }}" \
+              InstanceProfileName="LabInstanceProfile" \
+              EnableCloudTrail="${{ vars.ENABLE_CLOUDTRAIL || 'true' }}"
+
+      - name: Mostrar URL del ALB desplegado
+        run: |
+          aws cloudformation describe-stacks \
+            --stack-name "${STACK_NAME}" \
+            --query "Stacks[0].Outputs" \
+            --output table

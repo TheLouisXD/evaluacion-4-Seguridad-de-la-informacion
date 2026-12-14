@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LogixPortal | FinLogix Austral SpA</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --card: #ffffff;
+      --ink: #111827;
+      --muted: #4b5563;
+      --border: #d1d5db;
+      --accent: #b91c1c;
+      --ok: #15803d;
+      --err: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.45;
+    }
+    header {
+      background: #1f2937;
+      color: #fff;
+      padding: 16px 24px;
+      border-bottom: 4px solid var(--accent);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    header small { color: #d1d5db; display: block; font-size: 0.85rem; }
+    .badge {
+      padding: 6px 10px;
+      border-radius: 4px;
+      font-size: 0.85rem;
+      background: #374151;
+    }
+    main {
+      max-width: 920px;
+      margin: 24px auto;
+      padding: 0 16px;
+      display: grid;
+      gap: 20px;
+    }
+    section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 20px;
+    }
+    h2 { margin: 0 0 12px; font-size: 1.05rem; color: var(--accent); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+    label { display: flex; flex-direction: column; font-size: 0.85rem; color: var(--muted); gap: 4px; }
+    input {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 0.95rem;
+    }
+    button {
+      padding: 9px 16px;
+      border: 0;
+      border-radius: 4px;
+      background: #1f2937;
+      color: #fff;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { background: #374151; }
+    .status { font-size: 0.9rem; margin-top: 10px; }
+    .ok { color: var(--ok); font-weight: 700; }
+    .err { color: var(--err); font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
+    th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+    th { background: #f3f4f6; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>LogixPortal | FinLogix Austral SpA</h1>
+      <small>Portal de Liquidaciones y Trazabilidad de Carga</small>
+    </div>
+    <div id="healthBadge" class="badge">Verificando API...</div>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. Autenticación (POST /api/v1/auth/login)</h2>
+      <form id="loginForm" class="row">
+        <label>Usuario
+          <input id="username" type="text" value="transporte.sur" required>
+        </label>
+        <label>Clave
+          <input id="password" type="password" placeholder="Clave de acceso" required>
+        </label>
+        <button type="submit">Iniciar sesión</button>
+      </form>
+      <div id="authMsg" class="status"></div>
+    </section>
+
+    <section>
+      <h2>2. Liquidaciones Autorizadas (GET /api/v1/liquidaciones)</h2>
+      <div class="row">
+        <button id="loadBtn" type="button">Consultar liquidaciones</button>
+        <button id="healthBtn" type="button">Probar /health</button>
+      </div>
+      <div id="liqMsg" class="status"></div>
+      <table id="liqTable" hidden>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Guía de despacho</th>
+            <th>Ruta</th>
+            <th>Monto (CLP)</th>
+            <th>Estado</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    let token = "";
+    const healthBadge = document.getElementById("healthBadge");
+    const authMsg = document.getElementById("authMsg");
+    const liqMsg = document.getElementById("liqMsg");
+    const liqTable = document.getElementById("liqTable");
+    const liqBody = liqTable.querySelector("tbody");
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        healthBadge.textContent = `API OK | AZ: ${data.az} | Nodo: ${data.instance_id}`;
+      } catch {
+        healthBadge.textContent = "API sin respuesta";
+      }
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      authMsg.textContent = "Validando...";
+      authMsg.className = "status";
+      try {
+        const res = await fetch("/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("username").value.trim(),
+            password: document.getElementById("password").value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Credenciales inválidas");
+        token = data.token;
+        authMsg.textContent = `Sesión iniciada para cliente ${data.cliente_id} (rol: ${data.role}).`;
+        authMsg.className = "status ok";
+      } catch (err) {
+        token = "";
+        authMsg.textContent = err.message;
+        authMsg.className = "status err";
+      }
+    });
+
+    document.getElementById("loadBtn").addEventListener("click", async () => {
+      liqMsg.textContent = "Consultando...";
+      liqMsg.className = "status";
+      liqTable.hidden = true;
+      try {
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+        const res = await fetch("/api/v1/liquidaciones", { headers });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `Error HTTP ${res.status}`);
+        liqBody.innerHTML = data.liquidaciones.map((item) => `
+          <tr>
+            <td>${item.id}</td>
+            <td>${item.guia_despacho}</td>
+            <td>${item.ruta}</td>
+            <td>$${item.monto_clp.toLocaleString("es-CL")}</td>
+            <td>${item.estado}</td>
+          </tr>`).join("");
+        liqTable.hidden = false;
+        liqMsg.textContent = `Respondido por ${data.served_by} (${data.az}) | ${data.liquidaciones.length} registros.`;
+        liqMsg.className = "status ok";
+      } catch (err) {
+        liqMsg.textContent = err.message;
+        liqMsg.className = "status err";
+      }
+    });
+
+    document.getElementById("healthBtn").addEventListener("click", checkHealth);
+    checkHealth();
+  </script>
+</body>
+</html>
