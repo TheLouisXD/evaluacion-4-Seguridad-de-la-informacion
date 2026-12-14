@@ -75,7 +75,7 @@ Resources:
             comment: Subred publica dedicada al Application Load Balancer.
     Properties:
       VpcId: !Ref FinLogixVPC
-      AvailabilityZone: us-east-1a
+      AvailabilityZone: !Select [0, !GetAZs ""]
       CidrBlock: 10.20.1.0/24
       MapPublicIpOnLaunch: true
       Tags:
@@ -91,7 +91,7 @@ Resources:
             comment: Subred publica dedicada al Application Load Balancer.
     Properties:
       VpcId: !Ref FinLogixVPC
-      AvailabilityZone: us-east-1b
+      AvailabilityZone: !Select [1, !GetAZs ""]
       CidrBlock: 10.20.2.0/24
       MapPublicIpOnLaunch: true
       Tags:
@@ -107,7 +107,7 @@ Resources:
             comment: Sin NAT Gateway en AWS Academy; trafico entrante bloqueado por SG encadenado.
     Properties:
       VpcId: !Ref FinLogixVPC
-      AvailabilityZone: us-east-1a
+      AvailabilityZone: !Select [0, !GetAZs ""]
       CidrBlock: 10.20.11.0/24
       MapPublicIpOnLaunch: true
       Tags:
@@ -123,7 +123,7 @@ Resources:
             comment: Sin NAT Gateway en AWS Academy; trafico entrante bloqueado por SG encadenado.
     Properties:
       VpcId: !Ref FinLogixVPC
-      AvailabilityZone: us-east-1b
+      AvailabilityZone: !Select [1, !GetAZs ""]
       CidrBlock: 10.20.12.0/24
       MapPublicIpOnLaunch: true
       Tags:

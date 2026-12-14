@@ -63,7 +63,7 @@ jobs:
           docker build -t logix-pay-api:scan ./backend
 
       - name: Escanear LogixPortal con Trivy (CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: logix-portal:scan
           format: table
@@ -72,7 +72,7 @@ jobs:
           severity: CRITICAL
 
       - name: Escanear LogixPay-API con Trivy (CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: logix-pay-api:scan
           format: table
